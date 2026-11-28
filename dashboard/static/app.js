@@ -4,7 +4,7 @@ const S = {
   lang: localStorage.getItem("lang") || "tr",
   status: null, system: null, models: [], M: {}, videos: [], vid: null,
   selected: ["slowfast", "videomae", "timesformer", "i3d"],
-  results: {}, timeline: {}, temporal: {}, occlusion: {}, busy: {},
+  results: {}, timeline: {}, temporal: {}, occlusion: {}, busy: {}, ip: {}, ipModel: "i3d", ipTime: null,
   bench: {}, benchMode: "gpu-fp32", benchRuns: 10, evaluation: null, classes: null,
   live: { state: null, timer: null, history: {}, log: [], source: null, models: null, max_window: 3, smoothing: 0.5, focus: true, targets: null, catalog: null },
   classQuery: "", classSort: { key: "ensemble", dir: 1 },
@@ -60,6 +60,7 @@ const spin = (txt) => `<div class="loading-block"><span class="spinner"></span>$
 const ICONS = {
   overview: '<path d="M3 13h8V3H3zM13 21h8V11h-8zM3 21h8v-6H3zM13 3v6h8V3z"/>',
   analyze: '<path d="M4 5h11a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/><path d="M17 10l5-3v10l-5-3"/>',
+  imageproc: '<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
   explain: '<circle cx="12" cy="12" r="3"/><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/>',
   performance: '<path d="M12 14l4-4"/><path d="M3.3 19a10 10 0 1 1 17.4 0"/>',
   accuracy: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
@@ -71,7 +72,7 @@ const ICONS = {
 };
 const PAGES = [
   ["g_project", ["overview"]],
-  ["g_demo", ["analyze", "explain", "live"]],
+  ["g_demo", ["analyze", "imageproc", "explain", "live"]],
   ["g_results", ["accuracy", "performance"]],
   ["g_reference", ["architectures", "classes", "faq", "system"]],
 ];
@@ -441,6 +442,127 @@ function renderTimelineCard() {
     const v = $("#video");
     if (v && time >= 0) { v.currentTime = Math.min(time, v.duration || time); }
   });
+}
+
+/* ================================================================ IMAGE PROCESSING */
+
+RENDER.imageproc = async (el) => {
+  el.innerHTML = spin();
+  if (!S.models.length) await loadModels();
+  await ensureVideos();
+  const v = curVideo();
+  const dur = v ? v.duration : 0;
+  if (S.ipTime != null && S.ipTime > dur) S.ipTime = null;   // null: server picks the busiest frame
+  el.innerHTML = `
+  <div class="page-head"><div><h1>${t("ip_title")}</h1><p>${t("ip_sub")}</p></div></div>
+  <div class="card" style="padding:14px 16px"><div class="row between">
+    <div class="row">${videoSelect()}
+      <div class="seg">${COMPARABLE.map((k) => `<button class="${S.ipModel === k ? "on" : ""}" data-act="ip-model" data-key="${k}">${esc(name(k))}</button>`).join("")}</div>
+      <label class="small muted">${t("ip_time")} <input type="range" id="ip-time" min="0" max="${Math.max(0, dur - 0.1).toFixed(1)}" step="0.1" value="${S.ipTime ?? dur / 2}" data-act="ip-time" style="width:200px"> <b id="ip-time-v">${S.ipTime == null ? "…" : fmt(S.ipTime, 1) + " s"}</b></label>
+    </div>
+    <button class="btn primary" data-act="ip-run" id="ip-btn">${t("ip_run")}</button></div>
+    <div class="tiny faint" style="margin-top:8px">${t("ip_model_note")}</div></div>
+  <div id="ip-out" style="margin-top:6px">${spin()}</div>`;
+  runImageProc();
+};
+
+const ipKey = () => `${S.vid}|${S.ipModel}|${S.ipTime}`;
+
+async function runImageProc() {
+  const key = ipKey();
+  if (!S.ip[key]) {
+    const box = $("#ip-out");
+    if (box) box.innerHTML = spin(t("ip_busy"));
+    try { S.ip[key] = await api("/api/imageproc", { video_id: S.vid, model: S.ipModel, time: S.ipTime }); }
+    catch (e) { if ($("#ip-out")) $("#ip-out").innerHTML = `<div class="note bad">${esc(e.message)}</div>`; return; }
+  }
+  const r = S.ip[key];
+  if (S.ipTime == null) {            // remember the moment the server chose
+    S.ipTime = +r.time.toFixed(1);
+    S.ip[ipKey()] = r;
+    if ($("#ip-time")) { $("#ip-time").value = S.ipTime; $("#ip-time-v").textContent = fmt(S.ipTime, 1) + " s"; }
+  }
+  if ($("#ip-out") && (key === ipKey() || S.ip[ipKey()] === r)) $("#ip-out").innerHTML = imageProcHtml(r);
+}
+
+function fig(src, title, sub, { pixelated = false } = {}) {
+  return `<figure style="margin:0;min-width:0"><img src="${src}" style="width:100%;border-radius:8px;display:block;background:#000;${pixelated ? "image-rendering:pixelated" : ""}">
+    <figcaption style="margin-top:6px"><b class="small">${title}</b>${sub ? `<div class="tiny faint">${sub}</div>` : ""}</figcaption></figure>`;
+}
+
+function kernelHtml(k) {
+  return `<table style="width:auto;font-family:var(--mono);font-size:12px">${k.map((r) => `<tr>${r.map((v) => `<td style="padding:3px 8px;text-align:right;border:1px solid var(--border);color:${v > 0 ? "var(--good)" : v < 0 ? "var(--bad)" : "var(--ink-3)"}">${v}</td>`).join("")}</tr>`).join("")}</table>`;
+}
+
+function imageProcHtml(r) {
+  const p = r.preprocessing, im = p.images, e = r.edges, m = r.motion, F = r.filters || {};
+  const [ow, oh] = p.size.original, [rw, rh] = p.size.resized, c = p.size.crop;
+  const RGB = ["#e5484d", "#30a46c", "#3e63dd"];
+  const statRow = (st, lbl) => `<tr><td>${lbl}</td>${[0, 1, 2].map((i) => `<td class="num">${fmt(st.mean[i], 3)}</td><td class="num">${fmt(st.std[i], 3)}</td>`).join("")}</tr>`;
+  const arrow = '<div class="arrow" style="align-self:center">→</div>';
+  return `
+  <h2 class="section-title">1. ${t("ip_pre")}<span class="faint">${t("ip_pre_sub", { m: esc(name(r.model)) })}</span></h2>
+  <div class="card"><div style="display:grid;grid-template-columns:1fr 26px 1fr 26px 1fr 26px 0.8fr 26px 0.8fr;gap:4px;align-items:start">
+    ${fig(im.bgr, t("ip_bgr"), t("ip_bgr_d"))}${arrow}
+    ${fig(im.rgb, t("ip_rgb"), `${ow}×${oh} · cv2.cvtColor(BGR→RGB)`)}${arrow}
+    ${fig(im.resized, t("ip_resize"), `${ow}×${oh} → ${rw}×${rh} (×${fmt(p.scale, 2)}) · ${t("ip_bilinear")}`)}${arrow}
+    ${fig(im.crop, t("ip_crop"), `${c}×${c} ${t("ip_center")}`)}${arrow}
+    ${fig(im.normalized, t("ip_norm"), `(x/255 − μ) / σ`)}
+  </div>
+  <div class="grid g2" style="margin-top:18px">
+    <div><h4 style="margin-bottom:6px">${t("ip_hist_before")}</h4>${Charts.hist([0, 1, 2].map((i) => ({ color: RGB[i], values: p.hist_before[i] })), { lo: 0, hi: 1, ticks: [0, 0.25, 0.5, 0.75, 1], h: 115 })}</div>
+    <div><h4 style="margin-bottom:6px">${t("ip_hist_after")}</h4>${Charts.hist([0, 1, 2].map((i) => ({ color: RGB[i], values: p.hist_after[i] })), { lo: -2.5, hi: 2.5, ticks: [-2, -1, 0, 1, 2], h: 115 })}</div>
+  </div>
+  <div class="legend" style="margin:6px 0 12px"><span><span class="swatch" style="background:${RGB[0]}"></span>R</span><span><span class="swatch" style="background:${RGB[1]}"></span>G</span><span><span class="swatch" style="background:${RGB[2]}"></span>B</span></div>
+  <div class="grid g2"><div class="table-wrap"><table><thead><tr><th></th><th class="num" style="text-transform:none">μ R</th><th class="num" style="text-transform:none">σ R</th><th class="num" style="text-transform:none">μ G</th><th class="num" style="text-transform:none">σ G</th><th class="num" style="text-transform:none">μ B</th><th class="num" style="text-transform:none">σ B</th></tr></thead><tbody>
+    ${statRow(p.stats_before, t("ip_before"))}${statRow(p.stats_after, t("ip_after"))}
+    <tr><td class="faint">${t("ip_used")}</td>${[0, 1, 2].map((i) => `<td class="num faint">${p.mean[i]}</td><td class="num faint">${p.std[i]}</td>`).join("")}</tr></tbody></table></div>
+    <div class="note small">${t("ip_pre_note")}</div></div></div>
+
+  <h2 class="section-title">2. ${t("ip_edges")}<span class="faint">${t("ip_edges_sub")}</span></h2>
+  <div class="card"><div class="grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+    ${fig(e.images.gray, t("ip_gray"), "0.299R + 0.587G + 0.114B")}
+    ${fig(e.images.sobel_x, "Sobel x", t("ip_sx"))}
+    ${fig(e.images.sobel_y, "Sobel y", t("ip_sy"))}
+    ${fig(e.images.magnitude, t("ip_mag"), "√(Gx² + Gy²)")}
+    ${fig(e.images.canny, "Canny", t("ip_canny", { p: pct(e.edge_share, 0) }))}
+  </div>
+  <div class="row" style="margin-top:16px;gap:28px;align-items:flex-start">
+    <div><h4 style="margin-bottom:6px">Sobel x</h4>${kernelHtml(e.kernels.sobel_x)}</div>
+    <div><h4 style="margin-bottom:6px">Sobel y</h4>${kernelHtml(e.kernels.sobel_y)}</div>
+    <div class="note small" style="flex:1;min-width:280px">${t("ip_edges_note")}</div></div></div>
+
+  <h2 class="section-title">3. ${t("ip_motion")}<span class="faint">${t("ip_motion_sub")}</span></h2>
+  <div class="card"><div class="grid" style="grid-template-columns:repeat(5,minmax(0,1fr))">
+    ${fig(m.images.a, t("ip_frame") + " " + m.frames[0], fmt(m.times[0], 2) + " s")}
+    ${fig(m.images.b, t("ip_frame") + " " + m.frames[1], fmt(m.times[1], 2) + " s")}
+    ${fig(m.images.difference, t("ip_diff"), t("ip_diff_d", { p: pct(m.moving_share, 0) }))}
+    ${fig(m.images.energy, t("ip_energy"), t("ip_energy_d"))}
+    ${fig(m.images.flow, t("ip_flow"), t("ip_flow_d", { a: fmt(m.mean_flow_px, 2), b: fmt(m.max_flow_px, 1) }))}
+  </div>
+  <div class="row" style="margin-top:14px;gap:18px;align-items:center"><img src="${m.images.wheel}" style="width:72px;height:72px;border-radius:50%">
+    <div class="note small" style="flex:1">${t("ip_motion_note")}</div></div></div>
+
+  <h2 class="section-title">4. ${t("ip_learned")}<span class="faint">${t("ip_learned_sub")}</span></h2>
+  ${F.i3d ? `<div class="grid g-side">
+    <div class="card"><h3>I3D R50 · ${t("ip_first_conv")} <span class="badge mono">${F.i3d.shape.join("×")}</span></h3>
+      <p class="small muted" style="margin:4px 0 12px">${t("ip_i3d_grid")}</p>
+      <img src="${F.i3d.grid}" style="width:100%;max-width:520px;image-rendering:pixelated;border-radius:6px"></div>
+    <div class="card"><h3>${t("ip_time_filters")}</h3><p class="small muted" style="margin:4px 0 12px">${t("ip_time_filters_d")}</p>
+      <div class="stack" style="gap:8px">${F.i3d.temporal.map((f) => `<div class="row" style="gap:10px"><span class="tiny faint mono" style="width:36px">#${f.index}</span><img src="${f.image}" style="height:36px;image-rendering:pixelated"><span class="tiny" data-tip="${t("ip_spread")}: ${pct(f.spread, 0)} · ${t("ip_consistency")}: ${fmt(f.consistency, 2)}"><b>${t("ip_kind_" + f.kind)}</b></span></div>`).join("")}</div>
+      <div class="tiny faint" style="margin-top:10px">${t("ip_share", { s: pct(F.i3d.share_single, 0), m: pct(F.i3d.share_motion, 0) })}</div></div>
+  </div>` : `<div class="note warn">${t("models_loading_note")}</div>`}
+  ${F.slowfast ? `<div class="grid g2" style="margin-top:16px">
+    <div class="card"><h3>SlowFast · ${t("ip_slow")} <span class="badge mono">${F.slowfast.slow_shape.join("×")}</span></h3><p class="small muted" style="margin:4px 0 12px">${t("ip_slow_d")}</p>
+      <img src="${F.slowfast.slow}" style="width:100%;max-width:420px;image-rendering:pixelated;border-radius:6px"></div>
+    <div class="card"><h3>SlowFast · ${t("ip_fast")} <span class="badge mono">${F.slowfast.fast_shape.join("×")}</span></h3><p class="small muted" style="margin:4px 0 12px">${t("ip_fast_d")}</p>
+      <img src="${F.slowfast.fast}" style="width:100%;max-width:520px;image-rendering:pixelated;border-radius:6px"></div>
+  </div>` : ""}
+  ${F.videomae ? `<div class="card" style="margin-top:16px"><h3>VideoMAE · ${t("ip_patch")} <span class="badge mono">${F.videomae.shape.join("×")}</span></h3><p class="small muted" style="margin:4px 0 12px">${t("ip_patch_d")}</p>
+      <img src="${F.videomae.grid}" style="width:100%;max-width:760px;image-rendering:pixelated;border-radius:6px"></div>` : ""}
+  ${r.feature_maps.length ? `<div class="card" style="margin-top:16px"><h3>${t("ip_fmaps")}</h3><p class="small muted" style="margin:4px 0 12px">${t("ip_fmaps_d")}</p>
+    <div class="grid" style="grid-template-columns:repeat(8,minmax(0,1fr))">${r.feature_maps.map((f) => fig(f.image, `${t("ip_channel")} ${f.channel}`, `${t("ip_mean_act")} ${fmt(f.mean, 2)}`)).join("")}</div></div>` : ""}
+  <div class="note" style="margin-top:16px">${t("ip_summary")}</div>`;
 }
 
 /* ================================================================ EXPLAIN */
@@ -953,7 +1075,8 @@ const ACT = {
   "toggle-model": (e) => { const k = e.dataset.key; S.selected = e.checked ? [...S.selected, k] : S.selected.filter((x) => x !== k); },
   "live-model": (e) => { const k = e.dataset.key; S.live.models = e.checked ? [...S.live.models, k] : S.live.models.filter((x) => x !== k); },
   "pick-video": (e) => { S.vid = e.dataset.id; route(); },
-  "pick-video-select": (e) => { S.vid = e.value; route(); },
+  "pick-video-select": (e) => { S.vid = e.value; S.ipTime = null; route(); },
+  "ip-time": () => runImageProc(),
   analyze: runAnalyze,
   occlusion: runOcclusion,
   temporal: runTemporal,
@@ -979,6 +1102,8 @@ const ACT = {
     try { const v = await api("/api/kinetics/register?path=" + encodeURIComponent(h.path), {}); S.vid = v.id; await ensureVideos(); S.videos.push(v); location.hash = "analyze"; setTimeout(() => { S.vid = v.id; route(); }, 0); } catch (err) { toast(err.message, true); }
   },
   "live-start": liveStart,
+  "ip-model": (e) => { S.ipModel = e.dataset.key; $$('[data-act="ip-model"]').forEach((b) => b.classList.toggle("on", b === e)); runImageProc(); },
+  "ip-run": () => runImageProc(),
   "live-focus": (e) => { S.live.focus = e.dataset.on === "1"; route(); },
   "live-target": (e) => { const c = e.dataset.c; S.live.targets = e.checked ? [...new Set([...S.live.targets, c])] : S.live.targets.filter((x) => x !== c); updateFocusCount(); },
   "live-stop": liveStop,
@@ -1009,6 +1134,7 @@ document.addEventListener("input", (ev) => {
       $("#live-add")?.focus();
     }
   }
+  if (el.dataset.act === "ip-time") { S.ipTime = +el.value; $("#ip-time-v").textContent = fmt(S.ipTime, 1) + " s"; }
   if (el.dataset.act === "live-param") {
     S.live.max_window = +$("#live-win").value; S.live.smoothing = +$("#live-sm").value;
     $("#live-win-v").textContent = S.live.max_window + " s"; $("#live-sm-v").textContent = S.live.smoothing;

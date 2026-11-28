@@ -19,7 +19,8 @@ def test_page_and_scripts_are_served(client):
     page = client.get("/")
     assert page.status_code == 200 and "app.js" in page.text
     for name in ("app.js", "charts.js", "i18n.js", "content.js", "style.css"):
-        assert client.get(f"/{name}").status_code == 200
+        res = client.get(f"/{name}")
+        assert res.status_code == 200 and res.headers["cache-control"] == "no-cache"
 
 
 def test_model_specs(client):

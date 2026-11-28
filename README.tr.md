@@ -77,6 +77,7 @@ Projenin tamamı tarayıcıda tek sayfada (varsayılan Türkçe, tek tıkla İng
 
 - **Genel bakış:** temel sayılar, işlem hattı, dört model, ölçümlerden üretilen bulgular
 - **Video analizi:** video seç, yükle ya da bağlantı ver; her modelin ilk 5 tahmini, topluluk ve uzlaşma, her modelin hangi kareleri aldığı, merkez kırpma, video boyunca tahmin zaman çizelgesi
+- **Görüntü işleme:** bir karenin modele girene kadarki adımları (BGR→RGB, yeniden boyutlandırma, merkez kırpma, normalizasyon) ve histogramları; Sobel ve Canny kenarları; kare farkı, hareket enerjisi ve optik akış; I3D, SlowFast ve VideoMAE'nin ilk katman filtreleri ve I3D'nin özellik haritaları
 - **Açıklanabilirlik:** okluzyon haritaları ve hareket testi (ters, karıştırılmış, tek kare)
 - **Canlı kamera:** kamera modu tarayıcıda, ya da döngüdeki bir video
 - **Doğruluk:** %95 Wilson aralıklı top-1/top-5, topluluk ve oracle, model uyumu, McNemar testleri, kalibrasyon (ECE), sınıf bazında doğruluk, en sık karışan sınıflar, tüm modellerin yanıldığı videolar

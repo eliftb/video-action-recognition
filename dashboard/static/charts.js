@@ -140,6 +140,26 @@ const Charts = {
   },
 };
 
+/* Per-channel histograms: series [{color, values}] over [lo, hi] */
+Charts.hist = function (series, { lo, hi, w = 420, h = 150, ticks = [] } = {}) {
+  const pad = { l: 8, r: 8, t: 8, b: 20 };
+  const n = series[0].values.length;
+  const ymax = Math.max(...series.flatMap((s) => s.values), 1e-9);
+  const X = (i) => pad.l + (i / (n - 1)) * (w - pad.l - pad.r);
+  const Y = (v) => h - pad.b - (v / ymax) * (h - pad.t - pad.b);
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}"><line class="axis-line" x1="${pad.l}" x2="${w - pad.r}" y1="${h - pad.b}" y2="${h - pad.b}"/>`;
+  series.forEach((se) => {
+    const pts = se.values.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+    s += `<polygon points="${X(0)},${Y(0)} ${pts} ${X(n - 1)},${Y(0)}" fill="${se.color}" fill-opacity=".12"/>`;
+    s += `<polyline points="${pts}" fill="none" stroke="${se.color}" stroke-width="1.8"/>`;
+  });
+  ticks.forEach((tv) => {
+    const x = pad.l + ((tv - lo) / (hi - lo)) * (w - pad.l - pad.r);
+    s += `<text x="${x}" y="${h - 5}" text-anchor="middle">${tv}</text>`;
+  });
+  return s + "</svg>";
+};
+
 function labelPalette(labelLists) {
   const count = {};
   labelLists.flat().forEach((l) => { count[l] = (count[l] || 0) + 1; });

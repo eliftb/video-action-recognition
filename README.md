@@ -51,6 +51,7 @@ Everything in this project in one page in the browser (Turkish by default, Engli
 |---|---|
 | Overview | key numbers, the pipeline, the four models, findings generated from the measurements |
 | Video analysis | pick, upload or link a video; each model's top-5, the ensemble and how many models agree; which frames each model samples; the centre crop each model sees; a timeline of predictions across the whole video, synced to the player |
+| Image processing | the steps a frame takes before a model (BGR→RGB, resize, centre crop, normalisation) with histograms; Sobel and Canny edges; frame difference, motion energy and optical flow; the first-layer filters of I3D, SlowFast and VideoMAE and I3D's feature maps |
 | Explainability | occlusion maps (which region the prediction depends on) and a motion test: the same frames reversed, shuffled, and as a single repeated frame |
 | Live camera | the webcam mode in the browser, or a video looped through the same pipeline |
 | Accuracy | top-1/top-5 with 95% Wilson intervals, ensemble and oracle accuracy, model agreement, McNemar tests, calibration (reliability diagrams, ECE), per-class accuracy, most frequent confusions, and a player for the videos every model got wrong |
@@ -112,6 +113,7 @@ video ─► read_video (OpenCV, RGB)
 | `actionrec/benchmark.py` | latency, throughput, memory |
 | `actionrec/visualize.py` | summary figure and annotated video |
 | `demo.py` | CLI and `run_demo()` |
+| `actionrec/imageproc.py` | preprocessing steps, edge maps, motion maps, learned filters (dashboard) |
 | `actionrec/analysis.py` | timeline, motion test, occlusion maps, evaluation statistics |
 | `dashboard/` | web dashboard: FastAPI server and static page |
 | `app.py` | starts the dashboard |

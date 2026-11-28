@@ -28,12 +28,13 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from actionrec import analysis
+from actionrec import analysis, imageproc
 from actionrec.benchmark import benchmark
 from actionrec.config import (ASSETS_DIR, CACHE_DIR, DEFAULT_ORDER, LIVE_ORDER, MODELS,
                               OUTPUTS_DIR, PROJECT_ROOT, SAMPLE_VIDEOS)
 from actionrec.live import DEMO_CLASSES, FrameBuffer, FrameSource, LiveRecognizer, class_subset
 from actionrec.models import load_kinetics_labels, load_models
+from actionrec.preprocess import frames_to_clip
 from actionrec.video import clip_indices, fetch_video
 from actionrec.visualize import MODEL_COLORS
 
@@ -368,6 +369,12 @@ class BenchmarkRequest(BaseModel):
     mode: str = "gpu-fp32"     # gpu-fp32 | gpu-fp16 | cpu-fp32
 
 
+class ImageProcRequest(BaseModel):
+    video_id: str
+    model: str = "i3d"           # whose resize/crop/normalisation to show
+    time: float | None = None    # seconds; default: the frame with the most motion
+
+
 class UrlRequest(BaseModel):
     url: str
 
@@ -400,6 +407,15 @@ def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
             live["session"].stop()
 
     app = FastAPI(title="Video Action Recognition Dashboard", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def _revalidate_static(request, call_next):
+        # The page's scripts change with the code; make the browser check for a
+        # newer copy every time instead of running a stale cached one.
+        response = await call_next(request)
+        if not request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-cache"
+        return response
 
     # --- status and metadata ------------------------------------------------
 
@@ -667,6 +683,88 @@ def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
         _nan_to_none(report)
         (OUTPUTS_DIR / f"benchmark_{req.mode}.json").write_text(json.dumps(report, indent=2))
         return report
+
+    filter_cache: dict = {}
+
+    def _filters():
+        """First-layer kernels of three models, rendered once."""
+        if filter_cache:
+            return filter_cache
+        uri = lambda img: jpeg_data_uri(img, quality=95)
+        out = {}
+        if "i3d" in store.models:
+            w = store.models["i3d"].model.blocks[0].conv.weight            # 64, 3, 5, 7, 7
+            prof = imageproc.temporal_profile(w)
+            kinds = {
+                # pattern changes from frame to frame
+                "motion": np.argsort(-prof["motion"])[:4],
+                # nearly all weight on the middle frame
+                "single": np.argsort(prof["spread"])[:2],
+                # spread over time but the same pattern in every frame
+                "constant": np.argsort(-(prof["spread"] * prof["consistency"]))[:2],
+            }
+            out["i3d"] = {
+                "shape": list(w.shape),
+                "grid": uri(imageproc.grid(imageproc.filter_tiles(w, 64, t_index=w.shape[2] // 2), 8)),
+                "temporal": [{"index": int(i), "kind": kind, "spread": float(prof["spread"][i]),
+                              "consistency": float(prof["consistency"][i]),
+                              "image": uri(imageproc.filter_tiles(w[i:i + 1], 1, tile=36)[0])}
+                             for kind, idx in kinds.items() for i in idx],
+                "share_single": float((prof["spread"] < 0.5).mean()),
+                "share_motion": float((prof["motion"] > 0.3).mean()),
+            }
+        if "slowfast" in store.models:
+            slow, fast = (b.conv.weight for b in
+                          store.models["slowfast"].model.blocks[0].multipathway_blocks)
+            out["slowfast"] = {
+                "slow_shape": list(slow.shape), "fast_shape": list(fast.shape),
+                "slow": uri(imageproc.grid(imageproc.filter_tiles(slow, 32, t_index=0), 8)),
+                "fast": uri(imageproc.grid(imageproc.filter_tiles(fast, 8, tile=36), 2)),
+            }
+        if "videomae" in store.models:
+            w = store.models["videomae"].model.videomae.embeddings.patch_embeddings.projection.weight
+            out["videomae"] = {
+                "shape": list(w.shape),
+                "grid": uri(imageproc.grid(imageproc.filter_tiles(w, 32, tile=40), 8)),
+            }
+        filter_cache.update(out)
+        return filter_cache
+
+    @app.post("/api/imageproc")
+    def image_processing(req: ImageProcRequest):
+        if req.model not in MODELS:
+            raise HTTPException(400, "Unknown model")
+        frames, fps, _ = videos.frames(req.video_id)
+        n = len(frames)
+        t = (imageproc.busiest_frame(frames) if req.time is None
+             else int(np.clip(round(req.time * fps), 0, n - 1)))
+        spec = MODELS[req.model]
+        uri = lambda img, q=88: jpeg_data_uri(img, quality=q)
+
+        pre = imageproc.preprocessing_steps(frames[t], spec)
+        pre["images"] = {k: uri(v) for k, v in pre["images"].items()}
+        crop = analysis.model_view(frames[t], spec)
+        edges = imageproc.edge_maps(crop)
+        edges["images"] = {k: uri(v) for k, v in edges["images"].items()}
+        motion = imageproc.motion_maps(frames, t)
+        motion["images"] = {k: uri(v) for k, v in motion["images"].items()}
+        motion["times"] = [i / fps for i in motion["frames"]]
+
+        result = {"frame": t, "time": t / fps, "duration": n / fps, "fps": fps,
+                  "model": req.model, "preprocessing": pre, "edges": edges, "motion": motion,
+                  "filters": {}, "feature_maps": []}
+        if store.ready.is_set():
+            result["filters"] = _filters()
+            if "i3d" in store.models:
+                rec = store.models["i3d"]
+                span = rec.spec.num_frames * rec.spec.sampling_rate
+                start = int(np.clip(t - span // 2, 0, max(0, n - span)))
+                idx = np.clip(start + np.arange(rec.spec.num_frames) * rec.spec.sampling_rate, 0, n - 1)
+                with GPU:
+                    clip = frames_to_clip(frames[idx], rec.spec, rec.device).to(rec.dtype)
+                    maps = imageproc.feature_maps(rec.model.blocks[0], clip)
+                result["feature_maps"] = [{**m, "image": uri(m["image"])} for m in maps]
+        return result
 
     @app.get("/api/benchmark/saved")
     def saved_benchmarks():

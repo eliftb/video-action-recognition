@@ -79,6 +79,7 @@ const CONTENT = {
     ["actionrec/preprocess.py", { tr: "Ortak ön işleme (GPU'da)", en: "Shared preprocessing (on the GPU)" }],
     ["actionrec/models.py", { tr: "Dört modeli tek arayüzde toplayan ActionRecognizer", en: "ActionRecognizer: one interface for all models" }],
     ["actionrec/analysis.py", { tr: "Zaman çizelgesi, hareket testi, okluzyon, değerlendirme istatistikleri", en: "Timeline, motion test, occlusion, evaluation statistics" }],
+    ["actionrec/imageproc.py", { tr: "Ön işleme adımları, Sobel/Canny, kare farkı, optik akış, öğrenilmiş filtreler", en: "Preprocessing steps, Sobel/Canny, frame difference, optical flow, learned filters" }],
     ["actionrec/benchmark.py", { tr: "Gecikme, verim, bellek ölçümü", en: "Latency, throughput, memory" }],
     ["actionrec/live.py", { tr: "Kayan pencere, arka plan iş parçacığı, yumuşatma", en: "Sliding window, worker thread, smoothing" }],
     ["dashboard/", { tr: "Bu arayüz: FastAPI sunucusu + statik sayfa", en: "This dashboard: FastAPI server + static page" }],
@@ -113,6 +114,7 @@ const CONTENT = {
     'Kay et al. <i>The Kinetics Human Action Video Dataset.</i> arXiv:1705.06950, 2017.',
     'Zeiler & Fergus. <i>Visualizing and Understanding Convolutional Networks.</i> ECCV 2014 (occlusion sensitivity).',
     'Guo et al. <i>On Calibration of Modern Neural Networks.</i> ICML 2017 (ECE, reliability diagrams).',
+'Farnebäck. <i>Two-Frame Motion Estimation Based on Polynomial Expansion.</i> SCIA 2003 (optical flow).',
     'Choi et al. <i>Why Can\'t I Dance in the Mall? Learning to Mitigate Scene Bias in Action Recognition.</i> NeurIPS 2019.',
     '<a href="https://github.com/facebookresearch/pytorchvideo" target="_blank">PyTorchVideo model zoo</a> · <a href="https://huggingface.co/MCG-NJU/videomae-base-finetuned-kinetics" target="_blank">MCG-NJU/videomae-base-finetuned-kinetics</a> · <a href="https://huggingface.co/facebook/timesformer-base-finetuned-k400" target="_blank">facebook/timesformer-base-finetuned-k400</a>',
   ],
@@ -143,6 +145,12 @@ const CONTENT = {
       a: {
         tr: () => `<p>Her model eğitilirken hangi ortalama/standart sapma kullanıldıysa çıkarımda da aynısı kullanılmalı; aksi halde giriş dağılımı kayar ve doğruluk düşer. VideoMAE ImageNet istatistikleriyle (0,485/0,456/0,406), PyTorchVideo modelleri ve TimeSformer ise Kinetics istatistikleriyle (0,45/0,225) eğitildi. Bu değerler <code>actionrec/config.py</code> içinde her model için ayrı tutuluyor.</p>`,
         en: () => `<p>Inference must use the same mean/std that was used in training, otherwise the input distribution shifts and accuracy drops. VideoMAE was trained with ImageNet statistics (0.485/0.456/0.406), the PyTorchVideo models and TimeSformer with Kinetics statistics (0.45/0.225). The values are kept per model in <code>actionrec/config.py</code>.</p>`,
+      } },
+    { cat: "method", page: "imageproc",
+      q: { tr: "Bu projenin görüntü işlemeyle ilişkisi ne?", en: "How does this project relate to image processing?" },
+      a: {
+        tr: () => `<p>Videoda eylem tanıma, görüntü işlemenin zaman boyutuna genişletilmiş hâlidir ve her adımda klasik görüntü işleme var. <b>Ön işleme:</b> BGR→RGB renk dönüşümü, bilineer enterpolasyonla yeniden boyutlandırma, merkez kırpma ve kanal bazında normalizasyon. <b>Evrişim:</b> Sobel gibi 3×3 filtrelerle yapılan işlemin aynısı CNN'lerin temelidir; I3D ve SlowFast filtreyi zamanda da kaydıran 3B evrişim kullanır. <b>Hareket:</b> kare farkı ve optik akış gibi klasik yöntemlerin yakaladığı hareketi, 3B ağlar öğrenilmiş filtrelerle yakalar.</p><p><a href="#imageproc">Görüntü işleme</a> sayfası bunu somut gösteriyor: bir karenin modele girene kadarki her adımı ve histogramı, Sobel/Canny kenar haritaları, kare farkı ve optik akış, ve ağın ilk katmanında öğrendiği filtreler. Bu filtrelerin çoğu elle tasarlanan kenar ve renk filtrelerine benziyor. I3D'nin 64 filtresinin büyük kısmı ağırlığını orta karede topluyor, yani 2B görüntü filtresi gibi çalışıyor; yalnızca bir kısmı gerçek hareket dedektörü. SlowFast'ın yavaş yolu ise ilk katmanda tamamen 2B (1×7×7) filtre kullanıyor.</p>`,
+        en: () => `<p>Video action recognition is image processing extended along time, and every step uses classic image processing. <b>Preprocessing:</b> BGR→RGB colour conversion, resizing with bilinear interpolation, centre cropping and per-channel normalisation. <b>Convolution:</b> the same operation as with 3×3 filters like Sobel is the basis of CNNs; I3D and SlowFast use 3D convolution, which also slides the filter in time. <b>Motion:</b> what classic methods like frame differencing and optical flow capture, 3D networks capture with learned filters.</p><p>The <a href="#imageproc">Image processing</a> page shows this concretely: every step a frame takes before the model with its histogram, Sobel/Canny edge maps, frame difference and optical flow, and the filters the network learned in its first layer. Most of these look like hand-designed edge and colour filters. Most of I3D's 64 filters keep their weight on the middle frame, i.e. act like 2D image filters; only some are real motion detectors. SlowFast's slow pathway uses purely 2D (1×7×7) filters in its first layer.</p>`,
       } },
     // --- results
     { cat: "results", page: "accuracy",
