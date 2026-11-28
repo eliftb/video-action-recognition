@@ -6,7 +6,7 @@ const S = {
   selected: ["slowfast", "videomae", "timesformer", "i3d"],
   results: {}, timeline: {}, temporal: {}, occlusion: {}, busy: {},
   bench: {}, benchMode: "gpu-fp32", benchRuns: 10, evaluation: null, classes: null,
-  live: { state: null, timer: null, history: {}, log: [], source: null, models: null, max_window: 3, smoothing: 0.5 },
+  live: { state: null, timer: null, history: {}, log: [], source: null, models: null, max_window: 3, smoothing: 0.5, focus: true, targets: null, catalog: null },
   classQuery: "", classSort: { key: "ensemble", dir: 1 },
 };
 
@@ -724,6 +724,8 @@ RENDER.live = async (el) => {
   const lv = S.live;
   if (!lv.models) lv.models = S.models.map((m) => m.key);
   if (!lv.source) lv.source = cams.cameras.length ? cams.cameras[0] : (cams.files.find((f) => f.name === "archery.mp4") || cams.files[0])?.id;
+  if (!lv.catalog) { try { lv.catalog = await api("/api/live/classes"); } catch (_) { lv.catalog = { demo: [], all: {} }; } }
+  if (!lv.targets) lv.targets = [...lv.catalog.demo];
   el.innerHTML = `
   <div class="page-head"><div><h1>${t("lv_title")}</h1><p>${t("lv_sub")}</p></div></div>
   ${cams.cameras.length ? "" : `<div class="note warn" style="margin-bottom:16px">${t("lv_nocam")}</div>`}
@@ -735,12 +737,19 @@ RENDER.live = async (el) => {
       <label class="small muted">${t("lv_smooth")} <input type="range" min="0.1" max="1" step="0.05" value="${lv.smoothing}" id="live-sm" data-act="live-param"> <b id="live-sm-v">${lv.smoothing}</b></label>
     </div>
     <div class="row"><button class="btn primary" data-act="live-start" id="live-start">${t("lv_start")}</button><button class="btn danger" data-act="live-stop">${t("lv_stop")}</button></div></div>
-    <div style="margin-top:10px">${modelChips(S.models.map((m) => m.key), lv.models, "live-model")}</div></div>
+    <div style="margin-top:10px">${modelChips(S.models.map((m) => m.key), lv.models, "live-model")}</div>
+    <div class="hr"></div>
+    <div class="row between"><div class="seg">
+      <button class="${lv.focus ? "on" : ""}" data-act="live-focus" data-on="1">${t("lv_focus_on", { n: lv.targets.length })}</button>
+      <button class="${lv.focus ? "" : "on"}" data-act="live-focus" data-on="0">${t("lv_focus_off")}</button></div>
+      <span class="small muted" style="max-width:640px">${t(lv.focus ? "lv_focus_d" : "lv_focus_off_d")}</span></div>
+    <div id="live-targets" style="margin-top:10px;${lv.focus ? "" : "display:none"}">${liveTargetsHtml()}</div></div>
   <div class="grid g-side">
     <div class="stack"><div class="player" id="live-player"><div class="placeholder">${t("lv_idle")}</div><div class="overlay" id="live-overlay"></div></div>
       <div class="card"><div class="card-head"><div><h3>${t("lv_history")}</h3><p>${t("lv_history_sub")}</p></div></div><div id="live-hist"></div></div></div>
     <div class="stack"><div class="card"><div class="row between"><h3>${t("lv_now")}</h3><span class="small muted" id="live-stat"></span></div><div id="live-results" class="stack" style="margin-top:12px;gap:14px"><div class="empty">${t("lv_idle")}</div></div></div>
       <div class="card"><h3 style="margin-bottom:8px">${t("lv_log")}</h3><div id="live-log" class="small scroll-y" style="max-height:220px"></div></div>
+      <div class="note small">${t("lv_tips")}</div>
       <div class="note small">${t("lv_how")}</div></div>
   </div>`;
   const st = await api("/api/live/state").catch(() => null);
@@ -753,7 +762,9 @@ async function liveStart() {
   if (!lv.models.length) return toast(t("pick_model"), true);
   $("#live-start").disabled = true;
   try {
-    await api("/api/live/start", { source: lv.source, models: lv.models, max_window: +lv.max_window, smoothing: +lv.smoothing });
+    if (lv.focus && !lv.targets.length) { toast(t("lv_pick_class"), true); $("#live-start").disabled = false; return; }
+    const st = await api("/api/live/start", { source: lv.source, models: lv.models, max_window: +lv.max_window, smoothing: +lv.smoothing, target_classes: lv.focus ? lv.targets : null });
+    if (st.skipped?.length) toast(t("lv_skipped", { m: st.skipped.map(name).join(", ") }));
     lv.history = {}; lv.log = []; lv.t0 = performance.now();
     attachLive();
   } catch (e) { toast(e.message, true); }
@@ -765,6 +776,19 @@ function attachLive() {
   stopLivePolling();
   S.live.t0 = S.live.t0 || performance.now();
   S.live.timer = setInterval(pollLive, 250);
+}
+
+function liveTargetsHtml() {
+  const lv = S.live, all = lv.catalog?.all || {};
+  const pool = [...new Set([...lv.catalog.demo, ...lv.targets])];
+  const who = (c) => (all[c] || []);
+  return `<div class="row" style="gap:6px">${pool.map((c) => {
+      const ks = who(c), on = lv.targets.includes(c);
+      const only = ks.length && ks.every((k) => k === "timesformer-k600") ? ` <span class="badge accent" style="padding:0 6px">${t("lv_k600_only")}</span>` : "";
+      return `<label class="chk" data-tip="${esc(ks.map(name).join(", ") || "–")}"><input type="checkbox" data-act="live-target" data-c="${esc(c)}" ${on ? "checked" : ""}>${esc(c)}${only}</label>`;
+    }).join("")}
+    <input type="text" list="live-class-list" id="live-add" placeholder="${t("lv_add_ph")}" style="width:210px" data-act="live-add">
+    <datalist id="live-class-list">${Object.keys(all).map((c) => `<option value="${esc(c)}">`).join("")}</datalist></div>`;
 }
 
 function stopLivePolling() { clearInterval(S.live.timer); S.live.timer = null; }
@@ -783,7 +807,7 @@ async function pollLive() {
   if (st.error) toast(st.error, true);
   const lv = S.live, now = (performance.now() - lv.t0) / 1000;
   $("#live-stat").textContent = `${fmt(st.fps, 0)} fps · ${fmt(st.uptime, 0)} s`;
-  $("#live-overlay").innerHTML = st.results.map((r) => r.labels.length ? `<span class="chip ${r.probs[0] < 0.3 ? "dim" : ""}"><span class="swatch" style="background:${color(r.key)}"></span>${esc(name(r.key))}: <b>${esc(r.labels[0])}</b><span class="p">${pct(r.probs[0], 0)}</span></span>` : `<span class="chip dim">${esc(name(r.key))}: ${t("collecting")}</span>`).join("");
+  $("#live-overlay").innerHTML = (st.target_classes?.length ? `<span class="chip" style="background:rgba(47,111,237,.85)">${t("lv_focus_badge", { n: st.target_classes.length })}</span>` : "") + st.results.map((r) => r.labels.length ? `<span class="chip ${r.probs[0] < 0.3 ? "dim" : ""}"><span class="swatch" style="background:${color(r.key)}"></span>${esc(name(r.key))}: <b>${esc(r.labels[0])}</b><span class="p">${pct(r.probs[0], 0)}</span></span>` : `<span class="chip dim">${esc(name(r.key))}: ${t("collecting")}</span>`).join("");
   $("#live-results").innerHTML = st.results.map((r) => `<div><div class="row between" style="margin-bottom:6px">${tag(r.key)}<span class="tiny faint">${r.labels.length ? `${fmt(r.latency_ms, 0)} ms · ${fmt(r.updates_per_s, 1)} ${t("updates_s")}` : t("collecting")}</span></div>
     ${r.labels.length ? Charts.hbars(r.labels.slice(0, 3).map((l, i) => ({ name: l, value: r.probs[i], display: pct(r.probs[i], 0), color: color(r.key), dim: i > 0 })), { max: 1 }) : ""}</div>`).join("");
   st.results.forEach((r) => {
@@ -955,6 +979,8 @@ const ACT = {
     try { const v = await api("/api/kinetics/register?path=" + encodeURIComponent(h.path), {}); S.vid = v.id; await ensureVideos(); S.videos.push(v); location.hash = "analyze"; setTimeout(() => { S.vid = v.id; route(); }, 0); } catch (err) { toast(err.message, true); }
   },
   "live-start": liveStart,
+  "live-focus": (e) => { S.live.focus = e.dataset.on === "1"; route(); },
+  "live-target": (e) => { const c = e.dataset.c; S.live.targets = e.checked ? [...new Set([...S.live.targets, c])] : S.live.targets.filter((x) => x !== c); updateFocusCount(); },
   "live-stop": liveStop,
   present: () => togglePresent(),
   "faq-all": () => { const all = $$(".faq details"); const open = all.some((d) => !d.open); all.forEach((d) => (d.open = open)); },
@@ -974,6 +1000,15 @@ document.addEventListener("input", (ev) => {
   const el = ev.target;
   if (el.dataset.act === "class-filter") { S.classQuery = el.value; $("#class-table").innerHTML = classTable(); }
   if (el.dataset.act === "cls-search") { S.classQ = el.value; RENDER.classes($("#content")); }
+  if (el.dataset.act === "live-add") {
+    const c = el.value.trim().toLowerCase();
+    if (S.live.catalog?.all[c] && !S.live.targets.includes(c)) {
+      S.live.targets.push(c);
+      $("#live-targets").innerHTML = liveTargetsHtml();
+      updateFocusCount();
+      $("#live-add")?.focus();
+    }
+  }
   if (el.dataset.act === "live-param") {
     S.live.max_window = +$("#live-win").value; S.live.smoothing = +$("#live-sm").value;
     $("#live-win-v").textContent = S.live.max_window + " s"; $("#live-sm-v").textContent = S.live.smoothing;
@@ -991,6 +1026,11 @@ document.addEventListener("mousemove", (ev) => {
 });
 
 window.addEventListener("scroll", () => { tip.style.opacity = 0; }, { passive: true });
+
+function updateFocusCount() {
+  const b = $$('[data-act="live-focus"]')[0];
+  if (b) b.textContent = t("lv_focus_on", { n: S.live.targets.length });
+}
 
 function togglePresent() { document.body.classList.toggle("present"); }
 document.addEventListener("keydown", (ev) => {

@@ -1,6 +1,7 @@
 """Checks for the live sliding-window logic; no camera or model weights needed."""
 
 import numpy as np
+import pytest
 import torch
 
 from actionrec.config import MODELS
@@ -87,3 +88,48 @@ def test_overlay_draws_for_one_model_several_models_and_warm_up():
         out = draw_overlay(img, results, "30 fps")
         assert out.shape == (480, 640, 3)
         assert (out != 128).any()
+
+
+class _FakeRecognizer:
+    """Stands in for ActionRecognizer: fixed logits, labels a..e."""
+
+    def __init__(self, logits, labels):
+        self.spec = MODELS["i3d"]
+        self.labels = labels
+        self._logits = torch.tensor(logits)
+
+    def preprocess(self, frames):
+        return frames
+
+    def forward(self, inputs):
+        return self._logits
+
+    def _sync(self):
+        pass
+
+
+def test_class_subset_matches_names_case_insensitively():
+    from actionrec.live import class_subset
+    assert class_subset(["Waving_hand", "clapping", "archery"], ["waving hand", "clapping"]) == [0, 1]
+
+
+def test_target_classes_restrict_and_renormalise_predictions():
+    from actionrec.live import LiveRecognizer
+    labels = ["archery", "clapping", "waving hand", "drinking", "golf"]
+    full = _FakeRecognizer([9.0, 2.0, 1.0, 0.0, 8.0], labels)        # archery wins overall
+    other = _FakeRecognizer([1.0, 1.0], ["archery", "golf"])           # knows no target class
+    rec = LiveRecognizer({"a": full, "b": other}, filled_buffer(), top_k=3,
+                         target_classes=["clapping", "waving hand"])
+    assert list(rec.models) == ["a"]                                   # "b" is left out
+    assert rec.step()
+    result = rec.results()[0]
+    assert result.labels == ["clapping", "waving hand"]
+    expected = torch.tensor([2.0, 1.0]).softmax(-1)
+    assert result.probs == pytest.approx(expected.tolist())
+
+
+def test_target_classes_no_overlap_at_all_is_an_error():
+    from actionrec.live import LiveRecognizer
+    with pytest.raises(ValueError):
+        LiveRecognizer({"b": _FakeRecognizer([1.0], ["golf"])}, filled_buffer(),
+                       target_classes=["waving hand"])

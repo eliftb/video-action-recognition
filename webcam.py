@@ -9,6 +9,7 @@ window over and over, and draws the current prediction on the live picture.
     python webcam.py --source 1               # another camera
     python webcam.py --source assets/archery.mp4   # no camera: loop a file
     python webcam.py --record outputs/live.mp4
+    python webcam.py --demo-classes           # only everyday desk actions (waving, clapping...)
 
 Press q or Esc to quit.
 """
@@ -23,7 +24,7 @@ import cv2
 import torch
 
 from actionrec.config import LIVE_ORDER, MODELS
-from actionrec.live import FrameBuffer, FrameSource, LiveRecognizer, draw_overlay
+from actionrec.live import DEMO_CLASSES, FrameBuffer, FrameSource, LiveRecognizer, draw_overlay
 from actionrec.models import load_models
 
 warnings.filterwarnings("ignore", category=UserWarning)
@@ -48,6 +49,12 @@ def main():
                         help="weight of the newest window, 0-1; 1 disables smoothing")
     parser.add_argument("--no-mirror", action="store_true",
                         help="do not flip the camera picture horizontally")
+    focus = parser.add_mutually_exclusive_group()
+    focus.add_argument("--classes", nargs="+", metavar="NAME",
+                       help='choose only among these classes, e.g. --classes "waving hand" clapping')
+    focus.add_argument("--demo-classes", action="store_true",
+                       help=f"choose only among {len(DEMO_CLASSES)} everyday desk actions "
+                            "(waving hand, clapping, drinking, ...)")
     parser.add_argument("--record", type=Path, help="also save the annotated picture as mp4")
     parser.add_argument("--no-display", action="store_true",
                         help="no window; print predictions once a second")
@@ -66,9 +73,16 @@ def main():
     models = load_models(model_keys, device=device, half=args.half)
 
     buffer = FrameBuffer(seconds=args.max_window + 1)
-    recognizer = LiveRecognizer(models, buffer, max_window=args.max_window,
-                                smoothing=args.smoothing,
-                                top_k=3 if len(models) == 1 else 1)
+    targets = DEMO_CLASSES if args.demo_classes else args.classes
+    try:
+        recognizer = LiveRecognizer(models, buffer, max_window=args.max_window,
+                                    smoothing=args.smoothing,
+                                    top_k=3 if len(models) == 1 else 1, target_classes=targets)
+    except ValueError as exc:
+        sys.exit(str(exc))
+    for key in models:
+        if key not in recognizer.models:
+            print(f"  {MODELS[key].display_name} knows none of the chosen classes; left out")
     recognizer.start()
     mirror = source.is_camera and not args.no_mirror
     writer = None
@@ -97,7 +111,10 @@ def main():
                 frame = cv2.resize(frame, None, fx=k, fy=k, interpolation=cv2.INTER_LINEAR)
 
             results = recognizer.results()
-            draw_overlay(frame, results, f"{1 / frame_dt:.0f} fps")
+            status = f"{1 / frame_dt:.0f} fps"
+            if targets:
+                status += f" | only {len(targets)} chosen classes"
+            draw_overlay(frame, results, status)
 
             if args.record:
                 if writer is None:

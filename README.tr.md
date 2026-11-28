@@ -114,6 +114,8 @@ Kinetics-600 ile eğitilmiş TimeSformer (`--models timesformer-k600`). 600 sın
 olmayan "waving hand" (el sallama) gibi gündelik hareketler vardır. Her model, hiçbir şey yapılmasa
 bile kendi sınıflarından birini seçer.
 
+**Odaklı mod.** Dizüstü kamerası karşısında 400 sınıfın çoğu (spor, müzik, yemek) gerçekleşemez ve webcam yakın çekimi Kinetics'e benzemez; bu yüzden modeller yakın ama yanlış sınıflara kayar. `python webcam.py --demo-classes` (ya da `--classes "waving hand" clapping`) softmax'ı yalnızca seçilen hareketler üzerinden alır; ağ ve ağırlıklar değişmez. "El sallama" yalnızca Kinetics-600'de var, onu sadece `timesformer-k600` tanır. Arayüzün canlı sayfasında aynı seçenek var ve açıkken görüntüde "Odaklı mod" yazar.
+
 ## Testler
 
 ```bash

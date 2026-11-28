@@ -70,6 +70,8 @@ python webcam.py --models videomae        # one model: top-3 classes with confid
 python webcam.py --source 1               # another camera
 python webcam.py --source assets/archery.mp4   # no camera: loop a file through the same pipeline
 python webcam.py --record outputs/live.mp4     # also save the annotated picture
+python webcam.py --demo-classes            # choose only among 18 everyday desk actions
+python webcam.py --classes "waving hand" clapping drinking
 ```
 
 Press `q` or `Esc` to quit.
@@ -88,6 +90,8 @@ How it works:
 With all five models on the RTX 4060 Laptop GPU, each prediction refreshes about 3 times per second; VideoMAE alone refreshes about 10 times per second. After you change action, expect the label to follow in about 2 to 3 seconds, because the window has to fill with the new action.
 
 The four comparison models know only the 400 Kinetics classes (for example drinking, clapping, shaking head, push up, playing guitar, brushing teeth). The webcam mode adds a fifth model, TimeSformer trained on Kinetics-600 (`--models timesformer-k600`), because its 600 classes include everyday gestures that Kinetics-400 lacks, such as "waving hand". Every model always picks one of its classes, even when nothing is happening.
+
+**Focused mode.** In front of a laptop camera most of the 400 classes (sports, music, cooking) cannot happen, and a webcam close-up looks unlike Kinetics, so the models drift to near but wrong classes. `--demo-classes` (or `--classes ...`) takes the softmax over the chosen actions only; the network and weights are unchanged and the ranking among those actions is still the model's. A model that knows none of the chosen classes is left out. "Waving hand" is only in Kinetics-600, so only `timesformer-k600` can recognise it. The dashboard's live page has the same switch and labels the picture "Focused mode" while it is on.
 
 ## Pipeline
 

@@ -32,7 +32,7 @@ from actionrec import analysis
 from actionrec.benchmark import benchmark
 from actionrec.config import (ASSETS_DIR, CACHE_DIR, DEFAULT_ORDER, LIVE_ORDER, MODELS,
                               OUTPUTS_DIR, PROJECT_ROOT, SAMPLE_VIDEOS)
-from actionrec.live import FrameBuffer, FrameSource, LiveRecognizer
+from actionrec.live import DEMO_CLASSES, FrameBuffer, FrameSource, LiveRecognizer, class_subset
 from actionrec.models import load_kinetics_labels, load_models
 from actionrec.video import clip_indices, fetch_video
 from actionrec.visualize import MODEL_COLORS
@@ -269,14 +269,19 @@ def input_shape(spec) -> str:
 
 
 class LiveSession:
-    def __init__(self, source: str, models: dict, max_window: float, smoothing: float):
+    def __init__(self, source: str, models: dict, max_window: float, smoothing: float,
+                 target_classes: list[str] | None = None):
         self.source_name = source
-        self.source = FrameSource(source)          # RuntimeError if it cannot open
         self.buffer = FrameBuffer(seconds=max_window + 1)
+        # ValueError if no model knows any target class: checked before opening the camera.
         self.recognizer = LiveRecognizer({k: LockedRecognizer(m) for k, m in models.items()},
                                          self.buffer, max_window=max_window,
-                                         smoothing=smoothing, top_k=5)
-        self.keys = list(models)
+                                         smoothing=smoothing, top_k=5,
+                                         target_classes=target_classes)
+        self.source = FrameSource(source)          # RuntimeError if it cannot open
+        self.keys = list(self.recognizer.models)
+        self.skipped = [k for k in models if k not in self.recognizer.models]
+        self.target_classes = target_classes or []
         self.mirror = self.source.is_camera
         self.jpeg = None
         self.fps = 0.0
@@ -324,6 +329,8 @@ class LiveSession:
     def state(self) -> dict:
         err = self.error or (str(self.recognizer.error) if self.recognizer.error else None)
         return {"running": not self._stop.is_set(), "source": self.source_name,
+                "target_classes": self.target_classes, "skipped": self.skipped,
+                "subset_sizes": {k: len(v) for k, v in (self.recognizer.subsets or {}).items()},
                 "is_camera": self.source.is_camera, "fps": self.fps, "error": err,
                 "uptime": time.time() - self.started,
                 "results": [{"key": k, **asdict(r)}
@@ -370,6 +377,7 @@ class LiveRequest(BaseModel):
     models: list[str] = LIVE_ORDER
     max_window: float = 3.0
     smoothing: float = 0.5
+    target_classes: list[str] | None = None   # None: all 400/600 classes
 
 
 def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
@@ -698,6 +706,16 @@ def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
         return {"cameras": [d.name.removeprefix("video") for d in devs],
                 "files": [v for v in videos.scan()]}
 
+    @app.get("/api/live/classes")
+    def live_classes():
+        """Suggested demo actions, and every class name with the models that know it."""
+        store.get(store.keys)
+        known: dict[str, list[str]] = {}
+        for key, rec in store.models.items():
+            for lbl in rec.labels:
+                known.setdefault(_norm(lbl), []).append(key)
+        return {"demo": DEMO_CLASSES, "all": {c: known[c] for c in sorted(known)}}
+
     @app.post("/api/live/start")
     def live_start(req: LiveRequest):
         if live["session"]:
@@ -709,8 +727,9 @@ def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
             source = str(videos.path(source))
         try:
             live["session"] = LiveSession(source, models, float(np.clip(req.max_window, 1, 8)),
-                                          float(np.clip(req.smoothing, 0.05, 1)))
-        except RuntimeError as exc:
+                                          float(np.clip(req.smoothing, 0.05, 1)),
+                                          req.target_classes or None)
+        except (RuntimeError, ValueError) as exc:
             raise HTTPException(400, str(exc))
         return live["session"].state()
 

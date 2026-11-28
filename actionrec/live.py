@@ -28,6 +28,23 @@ TRAINING_FPS = 30.0
 BUFFER_SHORT_SIDE = 320   # frames are stored at this size; models crop 224-256 px
 LOW_CONFIDENCE = 0.30     # below this the label is drawn dimmed
 
+# Everyday actions a person can do in front of a laptop camera. Passing a list
+# like this to LiveRecognizer(target_classes=...) makes every model choose only
+# among these, instead of among 400/600 classes, most of which (sports, music,
+# cooking...) cannot happen at a desk anyway.
+DEMO_CLASSES = [
+    "waving hand", "clapping", "applauding", "drinking", "shaking head",
+    "laughing", "yawning", "finger snapping", "stretching arm", "texting",
+    "rock scissors paper", "air drumming", "brushing hair", "sneezing",
+    "whistling", "writing", "reading book", "eating chips",
+]
+
+
+def class_subset(labels: list[str], wanted: list[str]) -> list[int]:
+    """Indices of the wanted class names in a model's label list (case-insensitive)."""
+    norm = {w.lower().replace("_", " ").strip() for w in wanted}
+    return [i for i, lbl in enumerate(labels) if lbl.lower().replace("_", " ").strip() in norm]
+
 
 def window_seconds(spec: ModelSpec, max_window: float) -> float:
     """How much recent video a model looks at.
@@ -112,7 +129,16 @@ class LiveRecognizer:
     """Runs the models on the newest window in a background thread."""
 
     def __init__(self, models: dict[str, ActionRecognizer], buffer: FrameBuffer,
-                 max_window: float = 3.0, smoothing: float = 0.5, top_k: int = 3):
+                 max_window: float = 3.0, smoothing: float = 0.5, top_k: int = 3,
+                 target_classes: list[str] | None = None):
+        # With target_classes each model picks only among those it knows; a model
+        # that knows none of them is left out.
+        self.subsets = None
+        if target_classes:
+            self.subsets = {k: class_subset(rec.labels, target_classes) for k, rec in models.items()}
+            models = {k: rec for k, rec in models.items() if self.subsets[k]}
+            if not models:
+                raise ValueError("None of the models knows any of the target classes")
         self.models = models
         self.buffer = buffer
         self.max_window = max_window
@@ -149,14 +175,20 @@ class LiveRecognizer:
             logits = rec.forward(rec.preprocess(frames))
             rec._sync()
             t1 = time.perf_counter()
-            probs = self._smoothers[key].update(logits.float().softmax(-1))
-            values, indices = probs.topk(self.top_k)
+            logits = logits.float()
+            labels = rec.labels
+            if self.subsets:
+                idx = self.subsets[key]
+                logits = logits[torch.tensor(idx, device=logits.device)]
+                labels = [rec.labels[i] for i in idx]
+            probs = self._smoothers[key].update(logits.softmax(-1))
+            values, indices = probs.topk(min(self.top_k, len(labels)))
             previous = self._last_update.get(key)
             self._last_update[key] = t1
             with self._lock:
                 self._results[key] = LiveResult(
                     model=rec.spec.display_name,
-                    labels=[rec.labels[i] for i in indices.tolist()],
+                    labels=[labels[i] for i in indices.tolist()],
                     probs=values.tolist(),
                     latency_ms=(t1 - t0) * 1000,
                     updates_per_s=1 / (t1 - previous) if previous else 0.0,
