@@ -77,6 +77,11 @@ class ActionRecognizer:
 
     def predict(self, frames: np.ndarray, top_k: int = 5) -> Prediction:
         """Video frames -> top-k Kinetics-400 actions with probabilities."""
+        return self.predict_with_probs(frames, top_k)[0]
+
+    def predict_with_probs(self, frames: np.ndarray,
+                           top_k: int = 5) -> tuple[Prediction, torch.Tensor]:
+        """Like predict(), but also returns the full softmax vector (num_classes,)."""
         t0 = time.perf_counter()
         inputs = self.preprocess(frames)
         self._sync()
@@ -87,13 +92,14 @@ class ActionRecognizer:
 
         probs = logits.float().softmax(-1)
         values, indices = probs.topk(top_k)
-        return Prediction(
+        prediction = Prediction(
             model=self.spec.display_name,
             top_labels=[self.labels[i] for i in indices.tolist()],
             top_probs=values.tolist(),
             preprocess_ms=(t1 - t0) * 1000,
             inference_ms=(t2 - t1) * 1000,
         )
+        return prediction, probs
 
     def _sync(self):
         if self.device.startswith("cuda"):

@@ -17,6 +17,7 @@ import argparse
 import json
 from pathlib import Path
 
+import numpy as np
 import torch
 
 from actionrec.config import DEFAULT_ORDER, MODELS, OUTPUTS_DIR
@@ -38,7 +39,9 @@ def main():
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
 
-    known = {normalise(lbl) for lbl in load_kinetics_labels()}
+    classes = [normalise(lbl) for lbl in load_kinetics_labels()]
+    class_index = {c: i for i, c in enumerate(classes)}
+    known = set(classes)
     samples = []
     for class_dir in sorted(p for p in args.root.iterdir() if p.is_dir()):
         label = normalise(class_dir.name)
@@ -53,6 +56,11 @@ def main():
 
     models = load_models(args.models, device=args.device)
     hits = {k: {"top1": 0, "top5": 0} for k in args.models}
+    # Each model orders its 400 outputs differently; map them all to `classes`.
+    reorder = {k: torch.tensor([class_index[normalise(lbl)] for lbl in models[k].labels])
+               for k in args.models}
+    per_sample = {k: [] for k in args.models}   # full probabilities, for the dashboard
+    scored_paths, scored_labels = [], []
     unreadable = []
     for i, (path, label) in enumerate(samples, 1):
         try:
@@ -61,9 +69,14 @@ def main():
             unreadable.append(path)
             continue
         for key in args.models:
-            top = [normalise(lbl) for lbl in models[key].predict(frames).top_labels]
+            prediction, probs = models[key].predict_with_probs(frames)
+            top = [normalise(lbl) for lbl in prediction.top_labels]
             hits[key]["top1"] += top[0] == label
             hits[key]["top5"] += label in top
+            common = torch.empty_like(probs).scatter_(0, reorder[key].to(probs.device), probs)
+            per_sample[key].append(common.cpu().numpy())
+        scored_paths.append(str(path.relative_to(args.root)))
+        scored_labels.append(class_index[label])
         print(f"\r  {i}/{len(samples)}", end="", flush=True)
     print()
     if unreadable:
@@ -82,7 +95,11 @@ def main():
     out = OUTPUTS_DIR / "evaluation.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(results, indent=2))
-    print(f"\nSaved {out}")
+    samples = OUTPUTS_DIR / "evaluation_samples.npz"
+    np.savez_compressed(samples, classes=np.array(classes), labels=np.array(scored_labels),
+                        paths=np.array(scored_paths),
+                        **{f"probs_{k}": np.stack(v) for k, v in per_sample.items()})
+    print(f"\nSaved {out} and {samples}")
 
 
 if __name__ == "__main__":
