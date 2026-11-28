@@ -6,5 +6,9 @@ opencv-python>=4.8
 matplotlib>=3.5
 numpy<2
 psutil
+fastapi>=0.110      # web dashboard (app.py)
+uvicorn
+python-multipart
+imageio-ffmpeg      # browser-playable previews of uploaded videos
 pytest
 # optional: yt-dlp (for --url with YouTube links)

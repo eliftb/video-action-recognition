@@ -67,6 +67,24 @@ yayımlanan değerler her videodan birden çok klip ve kırpmanın ortalamasıd�
 Tekrarlamak için: `python tools/k400_val_subset.py` (1,5 GB indirir), ardından `python evaluate.py data/eval`.
 Kendi etiketli videolarınızı `data/eval/<sınıf adı>/` altına koyarak da ölçebilirsiniz.
 
+## Web arayüzü
+
+```bash
+python app.py                 # http://127.0.0.1:7860 adresini açar
+```
+
+Projenin tamamı tarayıcıda tek sayfada (varsayılan Türkçe, tek tıkla İngilizce, açık ve koyu tema, internetsiz çalışır). Modeller sunucu başlarken GPU'ya bir kez yüklenir.
+
+- **Genel bakış:** temel sayılar, işlem hattı, dört model, ölçümlerden üretilen bulgular
+- **Video analizi:** video seç, yükle ya da bağlantı ver; her modelin ilk 5 tahmini, topluluk ve uzlaşma, her modelin hangi kareleri aldığı, merkez kırpma, video boyunca tahmin zaman çizelgesi
+- **Açıklanabilirlik:** okluzyon haritaları ve hareket testi (ters, karıştırılmış, tek kare)
+- **Canlı kamera:** kamera modu tarayıcıda, ya da döngüdeki bir video
+- **Doğruluk:** %95 Wilson aralıklı top-1/top-5, topluluk ve oracle, model uyumu, McNemar testleri, kalibrasyon (ECE), sınıf bazında doğruluk, en sık karışan sınıflar, tüm modellerin yanıldığı videolar
+- **Hız ve bellek:** gecikme, verim, bellek, doğruluk–gecikme Pareto cephesi; GPU fp32, GPU fp16 ya da CPU
+- **Mimariler, Sınıflar, Soru & cevap, Sistem**
+
+Doğruluk sayfası `evaluate.py`'nin yazdığı `outputs/evaluation_samples.npz` dosyasını okur.
+
 ## Gerçek zamanlı kamera modu
 
 ```bash

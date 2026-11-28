@@ -39,6 +39,29 @@ Outputs go to `outputs/`:
 - `<video>_annotated.mp4`: the video with every model's top-1 prediction overlaid
 - `<video>_report.json`: all predictions and metrics as machine-readable data
 
+## Web dashboard
+
+```bash
+python app.py                 # opens http://127.0.0.1:7860
+```
+
+Everything in this project in one page in the browser (Turkish by default, English with one click, light and dark themes, works offline). The models load onto the GPU once when the server starts.
+
+| Page | What it shows |
+|---|---|
+| Overview | key numbers, the pipeline, the four models, findings generated from the measurements |
+| Video analysis | pick, upload or link a video; each model's top-5, the ensemble and how many models agree; which frames each model samples; the centre crop each model sees; a timeline of predictions across the whole video, synced to the player |
+| Explainability | occlusion maps (which region the prediction depends on) and a motion test: the same frames reversed, shuffled, and as a single repeated frame |
+| Live camera | the webcam mode in the browser, or a video looped through the same pipeline |
+| Accuracy | top-1/top-5 with 95% Wilson intervals, ensemble and oracle accuracy, model agreement, McNemar tests, calibration (reliability diagrams, ECE), per-class accuracy, most frequent confusions, and a player for the videos every model got wrong |
+| Speed & memory | latency, throughput, memory, the accuracy–latency Pareto front; GPU fp32, GPU fp16 or CPU |
+| Architectures, Classes, Q&A, System | how each model works, the 400 classes, prepared answers to likely questions, hardware and versions |
+
+The Accuracy page reads `outputs/evaluation_samples.npz`, which `evaluate.py` writes next to `evaluation.json`.
+The server is a small FastAPI app (`dashboard/server.py`); the page is plain HTML, CSS and JavaScript with hand-written SVG charts (`dashboard/static/`).
+
+![Accuracy page of the dashboard](docs/dashboard_accuracy.png)
+
 ## Real-time webcam mode
 
 ```bash
@@ -85,6 +108,9 @@ video ─► read_video (OpenCV, RGB)
 | `actionrec/benchmark.py` | latency, throughput, memory |
 | `actionrec/visualize.py` | summary figure and annotated video |
 | `demo.py` | CLI and `run_demo()` |
+| `actionrec/analysis.py` | timeline, motion test, occlusion maps, evaluation statistics |
+| `dashboard/` | web dashboard: FastAPI server and static page |
+| `app.py` | starts the dashboard |
 | `evaluate.py` | measures top-1/top-5 on your own labelled videos |
 
 ## Results on this machine
@@ -163,7 +189,7 @@ Tip: run `python demo.py` once before presenting so the weights are cached and t
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q tests   # the env var is only needed if ROS is installed
 ```
 
-The tests cover clip sampling, tensor shapes and normalisation for every model, the SlowFast pathway split, the label mapping, and the live mode's frame buffer, time-based sampling, smoothing and overlay. They do not need the model weights or a camera.
+The tests cover clip sampling, tensor shapes and normalisation for every model, the SlowFast pathway split, the label mapping, and the live mode's frame buffer, time-based sampling, smoothing and overlay, the dashboard's analyses and statistics (occlusion masks, frame orders, Wilson intervals, ECE, McNemar), and its API. They do not need the model weights or a camera.
 
 GitHub Actions runs them on every push and pull request (Python 3.10 and 3.12, CPU-only PyTorch from `requirements-ci.txt`), and checks that the three scripts start.
 

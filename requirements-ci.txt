@@ -6,3 +6,6 @@ opencv-python-headless>=4.8
 matplotlib>=3.5
 psutil
 pytest
+fastapi>=0.110
+python-multipart
+httpx

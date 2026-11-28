@@ -34,3 +34,4 @@ jobs:
           python demo.py --help
           python webcam.py --help
           python evaluate.py --help
+          python app.py --help
