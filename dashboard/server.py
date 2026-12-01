@@ -35,7 +35,7 @@ from actionrec.config import (ASSETS_DIR, CACHE_DIR, DEFAULT_ORDER, LIVE_ORDER, 
 from actionrec.live import DEMO_CLASSES, FrameBuffer, FrameSource, LiveRecognizer, class_subset
 from actionrec.models import load_kinetics_labels, load_models
 from actionrec.preprocess import frames_to_clip
-from actionrec.video import clip_indices, fetch_video
+from actionrec.video import clip_indices, ensure_decodable, fetch_video
 from actionrec.visualize import MODEL_COLORS
 
 STATIC = Path(__file__).parent / "static"
@@ -530,6 +530,11 @@ def create_app(model_keys=LIVE_ORDER, device=None) -> FastAPI:
         if not cv2.VideoCapture(str(dest)).isOpened():
             dest.unlink(missing_ok=True)
             raise HTTPException(400, "This file could not be opened as a video")
+        try:
+            dest = ensure_decodable(dest)   # e.g. AV1/HEVC phone videos -> H.264
+        except Exception as exc:
+            dest.unlink(missing_ok=True)
+            raise HTTPException(400, f"This video could not be decoded: {exc}")
         return videos.add(dest, "upload")
 
     @app.post("/api/videos/url")

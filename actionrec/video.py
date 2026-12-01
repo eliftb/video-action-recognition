@@ -53,13 +53,44 @@ def fetch_video(url: str, dest_dir: Path) -> Path:
             raise RuntimeError("YouTube links need yt-dlp: pip install yt-dlp")
         out = dest_dir / "youtube_%(id)s.%(ext)s"
         # A short low-res mp4 is enough for recognition and fast to download.
-        subprocess.run(
-            ["yt-dlp", "-f", "mp4[height<=480]/best[height<=480]", "--download-sections",
-             "*0-15", "-o", str(out), "--print", "after_move:filepath", url],
+        # Prefer H.264 (avc1): YouTube often serves AV1, which OpenCV's
+        # bundled FFmpeg usually cannot decode (it opens but yields no frames).
+        fmt = ("bv[vcodec^=avc1][height<=480]/b[vcodec^=avc1][height<=480]/"
+               "mp4[height<=480]/best[height<=480]")
+        result = subprocess.run(
+            ["yt-dlp", "-f", fmt, "--download-sections", "*0-15", "--force-overwrites",
+             "-o", str(out), "--print", "after_move:filepath", url],
             check=True, capture_output=True, text=True,
         )
-        return max(dest_dir.glob("youtube_*.mp4"), key=lambda p: p.stat().st_mtime)
+        lines = [ln for ln in result.stdout.splitlines() if ln.strip()]
+        path = Path(lines[-1]) if lines and Path(lines[-1]).exists() else \
+            max(dest_dir.glob("youtube_*"), key=lambda p: p.stat().st_mtime)
+        return ensure_decodable(path)
     target = dest_dir / Path(url.split("?")[0]).name
     if not target.exists():
         urllib.request.urlretrieve(url, target)
-    return target
+    return ensure_decodable(target)
+
+
+def _decodable(path: Path) -> bool:
+    cap = cv2.VideoCapture(str(path))
+    ok = cap.isOpened() and cap.read()[0]
+    cap.release()
+    return bool(ok)
+
+
+def ensure_decodable(path) -> Path:
+    """Return a video OpenCV can read, re-encoding it to H.264 with ffmpeg if needed."""
+    path = Path(path)
+    if _decodable(path):
+        return path
+    if shutil.which("ffmpeg") is None:
+        raise RuntimeError(f"OpenCV cannot decode {path.name} and ffmpeg is not installed")
+    fixed = path.with_name(path.stem + "_h264.mp4")
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", str(path), "-an",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast",
+                    str(fixed)], check=True, capture_output=True, text=True)
+    if not _decodable(fixed):
+        raise RuntimeError(f"Could not convert {path.name} to a readable video")
+    path.unlink()
+    return fixed
